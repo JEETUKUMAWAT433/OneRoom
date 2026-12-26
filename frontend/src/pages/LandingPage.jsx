@@ -347,7 +347,7 @@ export default function LandingPage() {
         </section>
 
         <section className="px-4 pb-16 sm:px-6 sm:pb-20 lg:px-8 lg:pb-24">
-          <div className="mx-auto flex max-w-screen-xl flex-col items-start justify-between gap-6 rounded-[1.75rem] bg-gradient-to-r from-indigo-700 via-indigo-600 to-blue-600 px-6 py-9 text-white shadow-xl shadow-indigo-900/15 sm:px-10 sm:py-11 md:flex-row md:items-center">
+          <div className="mx-auto flex max-w-screen-xl flex-col items-start justify-between gap-6 rounded-[1.75rem] bg-gradient-to-r from-violet-700 via-purple-600 to-fuchsia-500 px-6 py-9 text-white shadow-xl shadow-indigo-900/15 sm:px-10 sm:py-11 md:flex-row md:items-center">
             <div className="max-w-2xl">
               <p className="text-sm font-medium text-indigo-100">Your next great conversation starts here</p>
               <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">

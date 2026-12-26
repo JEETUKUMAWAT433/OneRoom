@@ -56,10 +56,10 @@ export default function LandingNavbar() {
             Guide
           </Link>
           <Link
-            to="/FaQs"
+            to="/contact"
             className="ui-focus rounded-lg px-1 py-2 text-sm font-medium text-slate-600 transition-colors hover:text-brand-700"
           >
-            FaQ's
+            Contact
           </Link>
         </nav>
 
@@ -118,6 +118,13 @@ export default function LandingNavbar() {
               className="ui-focus rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
               Guide
+            </Link>
+            <Link
+              to="/contact"
+              onClick={closeMenu}
+              className="ui-focus rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Contact
             </Link>
             <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-4">
               <Button variant="secondary" onClick={() => navigateTo('/login')}>

@@ -13,7 +13,7 @@ import MeetingWaitingRoom from './pages/MeetingWaitingRoom.jsx'
 import Register from './pages/Register.jsx'
 
 const Guide = lazy(() => import('./pages/Guide.jsx'))
-const FaQs = lazy(() => import('./pages/FaQs.jsx'))
+const Contact = lazy(() => import('./pages/Contact.jsx'))
 const MeetingRoom = lazy(() => import('./pages/MeetingRoom.jsx'))
 
 export default function App() {
@@ -31,10 +31,10 @@ export default function App() {
       />
 
       <Route
-        path="/FaQs"
+        path="/contact"
         element={
-          <Suspense fallback={<div className="grid min-h-screen place-items-center"><Loader label="Opening guide..." /></div>}>
-            <FaQs />
+          <Suspense fallback={<div className="grid min-h-screen place-items-center"><Loader label="Opening contact page..." /></div>}>
+            <Contact />
           </Suspense>
         }
       />
