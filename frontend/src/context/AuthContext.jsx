@@ -2,13 +2,26 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState } fro
 import { useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import authService from '../services/authService.js'
+import { useTheme } from './ThemeContext.jsx'
 import getApiErrorMessage from '../utils/getApiErrorMessage.js'
 
 const AuthContext = createContext(null)
 
+function syncDevicePreferences(user) {
+  try {
+    localStorage.setItem(
+      'meetsphere:device-preferences',
+      JSON.stringify(user.preferences?.devices || {}),
+    )
+  } catch {
+    // The API remains the source of truth when browser storage is unavailable.
+  }
+}
+
 export function AuthProvider({ children }) {
   const navigate = useNavigate()
   const location = useLocation()
+  const { setTheme } = useTheme()
   const [user, setUser] = useState(null)
   const [status, setStatus] = useState('loading')
   const [error, setError] = useState('')
@@ -23,6 +36,8 @@ export function AuthProvider({ children }) {
       const currentUser = await authService.getCurrentUser()
       if (operationId !== authOperationId.current) return null
       setUser(currentUser)
+      if (currentUser.preferences?.theme) setTheme(currentUser.preferences.theme)
+      syncDevicePreferences(currentUser)
       setStatus('authenticated')
       return currentUser
     } catch (requestError) {
@@ -37,7 +52,7 @@ export function AuthProvider({ children }) {
       setError(getApiErrorMessage(requestError, 'Unable to verify your session. Please try again.'))
       return null
     }
-  }, [])
+  }, [setTheme])
 
   useEffect(() => {
     refreshCurrentUser()
@@ -57,22 +72,32 @@ export function AuthProvider({ children }) {
     const authenticatedUser = await authService.login(credentials)
     if (operationId !== authOperationId.current) return authenticatedUser
     setUser(authenticatedUser)
+    if (authenticatedUser.preferences?.theme) setTheme(authenticatedUser.preferences.theme)
+    syncDevicePreferences(authenticatedUser)
     setStatus('authenticated')
     setError('')
     setLogoutPending(false)
     return authenticatedUser
-  }, [])
+  }, [setTheme])
 
   const register = useCallback(async (credentials) => {
     const operationId = ++authOperationId.current
     const authenticatedUser = await authService.register(credentials)
     if (operationId !== authOperationId.current) return authenticatedUser
     setUser(authenticatedUser)
+    if (authenticatedUser.preferences?.theme) setTheme(authenticatedUser.preferences.theme)
+    syncDevicePreferences(authenticatedUser)
     setStatus('authenticated')
     setError('')
     setLogoutPending(false)
     return authenticatedUser
-  }, [])
+  }, [setTheme])
+
+  const updateUser = useCallback((updatedUser) => {
+    setUser(updatedUser)
+    if (updatedUser.preferences?.theme) setTheme(updatedUser.preferences.theme)
+    syncDevicePreferences(updatedUser)
+  }, [setTheme])
 
   const logout = useCallback(async () => {
     const operationId = ++authOperationId.current
@@ -92,8 +117,9 @@ export function AuthProvider({ children }) {
       register,
       logout,
       refreshCurrentUser,
+      updateUser,
     }),
-    [user, status, error, login, register, logout, refreshCurrentUser],
+    [user, status, error, login, register, logout, refreshCurrentUser, updateUser],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

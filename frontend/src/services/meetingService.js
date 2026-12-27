@@ -68,6 +68,38 @@ const meetingService = {
     return response.data.data.meeting
   },
 
+  async updateScheduledMeeting(meetingId, details) {
+    const response = await api.patch(
+      `/meetings/${encodeURIComponent(meetingId)}`,
+      details,
+    )
+    return response.data.data.meeting
+  },
+
+  async cancelScheduledMeeting(meetingId) {
+    const response = await api.post(`/meetings/${encodeURIComponent(meetingId)}/cancel`)
+    return response.data.data.meeting
+  },
+
+  async inviteMeetingParticipant(meetingId, email) {
+    const response = await api.post(
+      `/meetings/${encodeURIComponent(meetingId)}/invitations`,
+      { email },
+    )
+    return response.data.data.invitation
+  },
+
+  async getMeetingHistory(filters = {}, signal) {
+    const params = new URLSearchParams()
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') {
+        params.set(key, String(value))
+      }
+    })
+    const response = await api.get(`/meetings/history?${params.toString()}`, { signal })
+    return response.data.data
+  },
+
   async getMeeting(meetingId) {
     const response = await api.get(`/meetings/${encodeURIComponent(meetingId)}`, {
       headers: accessHeaders(meetingId),
@@ -115,6 +147,14 @@ const meetingService = {
       { headers: accessHeaders(meetingId), signal },
     )
     return response.data.data
+  },
+
+  async getChatHistory(meetingId, signal) {
+    const response = await api.get(
+      `/meetings/${encodeURIComponent(meetingId)}/messages`,
+      { headers: accessHeaders(meetingId), signal },
+    )
+    return response.data.data.messages
   },
 
   getAccessToken,

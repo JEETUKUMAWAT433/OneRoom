@@ -8,6 +8,7 @@ import Toast from '../components/common/Toast.jsx'
 import DashboardLayout from '../components/layout/DashboardLayout.jsx'
 import meetingService from '../services/meetingService.js'
 import getApiErrorMessage from '../utils/getApiErrorMessage.js'
+import { zonedDateTimeToUtc } from '../utils/meetingDateTime.js'
 
 function toLocalDateTime(date) {
   const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
@@ -69,6 +70,10 @@ export default function CreateMeeting({ scheduledInitially = false }) {
     const nextErrors = {}
     const normalizedTitle = title.trim()
     const normalizedDescription = description.trim()
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+    const scheduledInstant = scheduleForLater
+      ? zonedDateTimeToUtc(scheduledAt.split('T')[0], scheduledAt.split('T')[1], timeZone)
+      : null
 
     if (normalizedTitle.length < 2 || normalizedTitle.length > 120) {
       nextErrors.title = 'Meeting title must be between 2 and 120 characters.'
@@ -82,7 +87,9 @@ export default function CreateMeeting({ scheduledInitially = false }) {
         nextErrors.password = 'Password must not exceed 72 UTF-8 bytes.'
       }
     }
-    if (scheduleForLater && (!scheduledAt || new Date(scheduledAt).getTime() <= Date.now())) {
+    if (scheduleForLater && !scheduledInstant) {
+      nextErrors.scheduledAt = 'Choose a valid date and time in your time zone.'
+    } else if (scheduledInstant && scheduledInstant.getTime() <= Date.now()) {
       nextErrors.scheduledAt = 'Choose a future date and time.'
     }
 
@@ -97,7 +104,10 @@ export default function CreateMeeting({ scheduledInitially = false }) {
       guestAccessEnabled,
     }
     if (passwordProtected) details.password = password
-    if (scheduleForLater) details.scheduledAt = new Date(scheduledAt).toISOString()
+    if (scheduleForLater) {
+      details.scheduledAt = scheduledInstant.toISOString()
+      details.timeZone = timeZone
+    }
 
     setSubmitting(true)
     try {
@@ -247,6 +257,7 @@ export default function CreateMeeting({ scheduledInitially = false }) {
                 value={scheduledAt}
                 onChange={(event) => setScheduledAt(event.target.value)}
                 icon={RiCalendarScheduleLine}
+                hint={`Times use ${Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'}.`}
                 error={errors.scheduledAt}
                 required
               />

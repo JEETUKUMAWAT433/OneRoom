@@ -5,7 +5,6 @@ import {
   RiHistoryLine,
   RiLoginBoxLine,
   RiLogoutBoxRLine,
-  RiNotification3Line,
   RiSettings3Line,
   RiUserLine,
   RiVideoChatLine,
@@ -16,6 +15,7 @@ import Dropdown from '../common/Dropdown.jsx'
 import Toast from '../common/Toast.jsx'
 import Footer from './Footer.jsx'
 import Navbar from './Navbar.jsx'
+import NotificationPanel from './NotificationPanel.jsx'
 import Sidebar from './Sidebar.jsx'
 import { useAuth } from '../../context/AuthContext.jsx'
 
@@ -71,19 +71,7 @@ export default function DashboardLayout({
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
             {headerActions}
-            <Dropdown
-              label="Notifications"
-              showArrow={false}
-              triggerClassName="size-10 min-h-10 justify-center !border-transparent !bg-transparent !p-0 !shadow-none hover:bg-surface-muted"
-              trigger={<RiNotification3Line className="size-5" aria-hidden="true" />}
-              items={[
-                {
-                  id: 'notifications-unavailable',
-                  label: "Notifications aren't available yet.",
-                  disabled: true,
-                },
-              ]}
-            />
+            <NotificationPanel />
             <Dropdown
               label="User account menu"
               triggerClassName="min-h-10 !border-transparent !bg-transparent !px-1.5 !shadow-none hover:bg-surface-muted sm:!px-2"

@@ -24,14 +24,26 @@ function getConstraints(kind, deviceId) {
     : { audio: false, video: deviceConstraint }
 }
 
+function getSavedDevicePreferences() {
+  try {
+    return JSON.parse(localStorage.getItem('meetsphere:device-preferences') || '{}')
+  } catch {
+    return {}
+  }
+}
+
 export default function useMediaDevices() {
   const mediaDevices =
     typeof navigator === 'undefined' ? undefined : navigator.mediaDevices
   const supported = Boolean(mediaDevices?.getUserMedia && mediaDevices?.enumerateDevices)
   const [audioDevices, setAudioDevices] = useState([])
   const [videoDevices, setVideoDevices] = useState([])
-  const [audioDeviceId, setAudioDeviceId] = useState('')
-  const [videoDeviceId, setVideoDeviceId] = useState('')
+  const [audioDeviceId, setAudioDeviceId] = useState(
+    () => getSavedDevicePreferences().audioDeviceId || '',
+  )
+  const [videoDeviceId, setVideoDeviceId] = useState(
+    () => getSavedDevicePreferences().videoDeviceId || '',
+  )
   const [audioStream, setAudioStream] = useState(null)
   const [videoStream, setVideoStream] = useState(null)
   const [audioOn, setAudioOn] = useState(false)

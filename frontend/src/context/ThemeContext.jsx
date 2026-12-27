@@ -3,10 +3,22 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 const ThemeContext = createContext(null)
 
 export function ThemeProvider({ children, defaultTheme = 'light' }) {
-  const [theme, setTheme] = useState(defaultTheme)
+  const [theme, setTheme] = useState(() => {
+    try {
+      const savedTheme = localStorage.getItem('meetsphere:theme')
+      return savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : defaultTheme
+    } catch {
+      return defaultTheme
+    }
+  })
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+    try {
+      localStorage.setItem('meetsphere:theme', theme)
+    } catch {
+      // Theme remains active for this session when browser storage is unavailable.
+    }
   }, [theme])
 
   const toggleTheme = useCallback(() => {

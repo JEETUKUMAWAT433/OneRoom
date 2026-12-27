@@ -7,11 +7,25 @@ function toSocketError(response) {
   return error
 }
 
+function mergeMessages(current, incoming) {
+  const messagesById = new Map(current.map((message) => [message.id, message]))
+  incoming.forEach((message) => messagesById.set(message.id, message))
+  return [...messagesById.values()].sort((first, second) => {
+    const timeDifference = Date.parse(first.createdAt) - Date.parse(second.createdAt)
+    return timeDifference || first.id.localeCompare(second.id)
+  })
+}
+
 export default function useMeetingSocket({
   meetingId,
   mode = 'member',
   enabled = false,
   onAdmissionRequested,
+  onWaitingRoomUpdated,
+  onParticipantJoined,
+  onParticipantLeft,
+  onParticipantRemoved,
+  onMeetingLockChanged,
   onAdmissionApproved,
   onAdmissionRejected,
   onMeetingEnded,
@@ -25,6 +39,11 @@ export default function useMeetingSocket({
 
   callbacksRef.current = {
     onAdmissionRequested,
+    onWaitingRoomUpdated,
+    onParticipantJoined,
+    onParticipantLeft,
+    onParticipantRemoved,
+    onMeetingLockChanged,
     onAdmissionApproved,
     onAdmissionRejected,
     onMeetingEnded,
@@ -33,6 +52,9 @@ export default function useMeetingSocket({
   useEffect(() => {
     if (!enabled || !meetingId) return undefined
 
+    setMessages([])
+    setParticipants([])
+    setConnected(false)
     let active = true
     const socket = createMeetingSocket(meetingId)
     socketRef.current = socket
@@ -83,6 +105,7 @@ export default function useMeetingSocket({
           ? current
           : [...current, participant]
       })
+      callbacksRef.current.onParticipantJoined?.(event.participant)
     }
     const handleParticipantUpdated = (event) => {
       if (event.meetingId !== meetingId) return
@@ -97,15 +120,25 @@ export default function useMeetingSocket({
     const handleParticipantLeft = (event) => {
       if (event.meetingId !== meetingId) return
       setParticipants((current) => current.filter((item) => item.id !== event.participantId))
+      callbacksRef.current.onParticipantLeft?.(event)
     }
     const handleReceiveMessage = (message) => {
       if (message.meetingId !== meetingId) return
-      setMessages((current) =>
-        current.some((item) => item.id === message.id) ? current : [...current, message],
-      )
+      setMessages((current) => mergeMessages(current, [message]))
     }
     const handleAdmissionRequested = (event) => {
-      if (event.meetingId === meetingId) callbacksRef.current.onAdmissionRequested?.(event.participant)
+      if (event.meetingId !== meetingId) return
+      callbacksRef.current.onAdmissionRequested?.(event.participant)
+      callbacksRef.current.onWaitingRoomUpdated?.(event)
+    }
+    const handleWaitingRoomUpdated = (event) => {
+      if (event.meetingId === meetingId) callbacksRef.current.onWaitingRoomUpdated?.(event)
+    }
+    const handleParticipantRemoved = (event) => {
+      if (event.meetingId === meetingId) callbacksRef.current.onParticipantRemoved?.(event)
+    }
+    const handleMeetingLockChanged = (event) => {
+      if (event.meetingId === meetingId) callbacksRef.current.onMeetingLockChanged?.(event)
     }
     const handleAdmissionApproved = (event) => {
       if (event.meetingId === meetingId) callbacksRef.current.onAdmissionApproved?.(event)
@@ -123,8 +156,11 @@ export default function useMeetingSocket({
     socket.on('participant-joined', handleParticipantJoined)
     socket.on('participant-updated', handleParticipantUpdated)
     socket.on('participant-left', handleParticipantLeft)
+    socket.on('participant-removed', handleParticipantRemoved)
     socket.on('receive-message', handleReceiveMessage)
     socket.on('admission-requested', handleAdmissionRequested)
+    socket.on('waiting-room-updated', handleWaitingRoomUpdated)
+    socket.on('meeting-lock-changed', handleMeetingLockChanged)
     socket.on('admission-approved', handleAdmissionApproved)
     socket.on('admission-rejected', handleAdmissionRejected)
     socket.on('meeting-ended', handleMeetingEnded)
@@ -158,5 +194,14 @@ export default function useMeetingSocket({
     [meetingId],
   )
 
-  return { connected, error, emit, messages, participants }
+  const sendMessage = useCallback(
+    async ({ message, clientMessageId }) => {
+      const savedMessage = await emit('send-message', { message, clientMessageId })
+      setMessages((current) => mergeMessages(current, [savedMessage]))
+      return savedMessage
+    },
+    [emit],
+  )
+
+  return { connected, error, emit, messages, participants, sendMessage }
 }

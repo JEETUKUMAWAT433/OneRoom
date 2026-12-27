@@ -11,6 +11,7 @@ import Card from '../components/common/Card.jsx'
 import EmptyState from '../components/common/EmptyState.jsx'
 import Toast from '../components/common/Toast.jsx'
 import DashboardLayout from '../components/layout/DashboardLayout.jsx'
+import UpcomingMeetings from '../components/meeting/UpcomingMeetings.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 
 const quickActions = [
@@ -110,12 +111,7 @@ export default function Dashboard() {
             }
           />
           <Card padding="none" className="min-h-64">
-            <EmptyState
-              icon={RiCalendarScheduleLine}
-              title="No upcoming meetings"
-              description="Scheduled meetings will appear here when meeting scheduling is available."
-              className="py-12"
-            />
+            <UpcomingMeetings />
           </Card>
         </section>
 
