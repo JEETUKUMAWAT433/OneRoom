@@ -6,7 +6,7 @@ const dotenv = require('dotenv')
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') })
 
-const testDatabaseName = `meetsphere_meeting_test_${process.pid}_${Date.now()}`
+const testDatabaseName = `ms_mt_${process.pid}_${Date.now()}`
 const databaseUrl = new URL(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017')
 databaseUrl.pathname = `/${testDatabaseName}`
 process.env.MONGODB_URI = databaseUrl.toString()
@@ -16,7 +16,7 @@ process.env.CLIENT_URL = 'http://localhost:5173'
 process.env.NODE_ENV = 'test'
 
 const mongoose = require('mongoose')
-const { Meeting, Participant, User } = require('../src/models')
+const { Meeting, Notification, Participant, User } = require('../src/models')
 const { createMeeting } = require('../src/services/meetingService')
 const { comparePassword } = require('../src/services/passwordService')
 const app = require('../src/app')
@@ -26,7 +26,7 @@ let apiUrl
 
 before(async () => {
   await mongoose.connect(process.env.MONGODB_URI)
-  await Promise.all([Meeting.init(), Participant.init(), User.init()])
+  await Promise.all([Meeting.init(), Notification.init(), Participant.init(), User.init()])
   server = app.listen(0, '127.0.0.1')
   await new Promise((resolve, reject) => {
     server.once('listening', resolve)
@@ -278,7 +278,9 @@ test('meeting joining enforces access policy, password, waiting-room admission, 
   })
   assert.equal(expiredJoin.status, 410)
   assert.equal((await expiredJoin.json()).error.code, 'MEETING_EXPIRED')
-  assert.equal((await Meeting.findById(expired.meeting._id)).status, 'ended')
+  const expiredMeeting = await Meeting.findById(expired.meeting._id)
+  assert.equal(expiredMeeting.status, 'ended')
+  assert.ok(expiredMeeting.endedAt)
 
   const ended = await createMeeting({
     title: 'Ended meeting',
@@ -436,4 +438,256 @@ test('meeting creation validates input, persists securely, and enforces host aut
     ),
     (error) => error.code === 'MEETING_ID_GENERATION_FAILED',
   )
+})
+
+test('scheduled meetings are editable and cancellable by their host and history is filtered and paginated per user', async () => {
+  const anonymousHistory = await request('/meetings/history')
+  assert.equal(anonymousHistory.status, 401)
+
+  const host = await registerUser('Schedule Host', 'schedule-host@example.test')
+  const attendee = await registerUser('History Attendee', 'history-attendee@example.test')
+  const outsider = await registerUser('History Outsider', 'history-outsider@example.test')
+  const firstStart = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000)
+  const firstCreation = await request('/meetings', {
+    method: 'POST',
+    cookie: host.cookie,
+    body: {
+      title: 'Quarterly planning',
+      description: 'Plan the next quarter.',
+      scheduledAt: firstStart.toISOString(),
+      duration: 90,
+      timeZone: 'Asia/Kolkata',
+      password: 'initial-password-42',
+      waitingRoomEnabled: true,
+      guestAccessEnabled: false,
+    },
+  })
+  assert.equal(firstCreation.status, 201)
+  const firstMeeting = (await firstCreation.json()).data.meeting
+  assert.equal(firstMeeting.duration, 90)
+  assert.equal(firstMeeting.timeZone, 'Asia/Kolkata')
+
+  const secondCreation = await request('/meetings', {
+    method: 'POST',
+    cookie: host.cookie,
+    body: {
+      title: 'Design review',
+      scheduledAt: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString(),
+      duration: 30,
+      timeZone: 'UTC',
+      waitingRoomEnabled: false,
+    },
+  })
+  assert.equal(secondCreation.status, 201)
+  const secondMeeting = (await secondCreation.json()).data.meeting
+
+  const invite = await request(`/meetings/${firstMeeting.meetingId}/invitations`, {
+    method: 'POST',
+    cookie: host.cookie,
+    body: { email: attendee.user.email },
+  })
+  assert.equal(invite.status, 201)
+  const invitationNotification = await Notification.findOne({
+    userId: attendee.user.id,
+    type: 'meeting-invitation',
+    meetingId: firstMeeting.meetingId,
+  })
+  assert.ok(invitationNotification)
+  const attendeeNotifications = await request('/auth/notifications', { cookie: attendee.cookie })
+  assert.equal((await attendeeNotifications.json()).data.notifications[0].type, 'meeting-invitation')
+
+  const unauthorizedInvite = await request(`/meetings/${firstMeeting.meetingId}/invitations`, {
+    method: 'POST',
+    cookie: outsider.cookie,
+    body: { email: attendee.user.email },
+  })
+  assert.equal(unauthorizedInvite.status, 404)
+  const invitee = await User.findById(attendee.user.id)
+  invitee.preferences.privacy.allowMeetingInvitations = false
+  await invitee.save()
+  const declinedInvite = await request(`/meetings/${secondMeeting.meetingId}/invitations`, {
+    method: 'POST',
+    cookie: host.cookie,
+    body: { email: attendee.user.email },
+  })
+  assert.equal(declinedInvite.status, 403)
+
+  const updatedStart = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
+  const updateBody = {
+    title: 'Updated quarterly planning',
+    description: 'Confirm next quarter milestones.',
+    scheduledAt: updatedStart.toISOString(),
+    duration: 45,
+    timeZone: 'America/New_York',
+    password: 'updated-password-42',
+    waitingRoomEnabled: false,
+    guestAccessEnabled: true,
+  }
+  const unauthorizedEdit = await request(`/meetings/${firstMeeting.meetingId}`, {
+    method: 'PATCH',
+    cookie: outsider.cookie,
+    body: updateBody,
+  })
+  assert.equal(unauthorizedEdit.status, 404)
+  const unauthorizedCancel = await request(`/meetings/${firstMeeting.meetingId}/cancel`, {
+    method: 'POST',
+    cookie: outsider.cookie,
+  })
+  assert.equal(unauthorizedCancel.status, 404)
+
+  const update = await request(`/meetings/${firstMeeting.meetingId}`, {
+    method: 'PATCH',
+    cookie: host.cookie,
+    body: updateBody,
+  })
+  assert.equal(update.status, 200)
+  const updatedMeeting = (await update.json()).data.meeting
+  assert.equal(updatedMeeting.title, updateBody.title)
+  assert.equal(updatedMeeting.duration, 45)
+  assert.equal(updatedMeeting.timeZone, 'America/New_York')
+  assert.equal(updatedMeeting.guestAccessEnabled, true)
+  const persisted = await Meeting.findById(firstMeeting.id).select('+passwordHash')
+  assert.equal(await comparePassword('updated-password-42', persisted.passwordHash), true)
+
+  const invalidDuration = await request(`/meetings/${firstMeeting.meetingId}`, {
+    method: 'PATCH',
+    cookie: host.cookie,
+    body: { ...updateBody, duration: 0 },
+  })
+  assert.equal(invalidDuration.status, 400)
+  const invalidTimeZone = await request('/meetings', {
+    method: 'POST',
+    cookie: host.cookie,
+    body: {
+      title: 'Invalid time zone',
+      scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      timeZone: 'Not/A_Time_Zone',
+      waitingRoomEnabled: false,
+    },
+  })
+  assert.equal(invalidTimeZone.status, 400)
+
+  await Participant.create({
+    meetingId: firstMeeting.id,
+    userId: attendee.user.id,
+    displayName: attendee.user.name,
+    role: 'participant',
+    admissionStatus: 'admitted',
+    connectionStatus: 'disconnected',
+    joinedAt: new Date(),
+  })
+  const profileImage = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])
+  const attendeeProfile = await request('/auth/profile', {
+    method: 'PATCH',
+    cookie: attendee.cookie,
+    body: { avatar: `data:image/png;base64,${profileImage.toString('base64')}` },
+  })
+  assert.equal(attendeeProfile.status, 200)
+  const participantAvatar = await request(
+    `/auth/meetings/${firstMeeting.meetingId}/participants/${attendee.user.id}/avatar`,
+    { cookie: host.cookie },
+  )
+  assert.equal(participantAvatar.status, 200)
+  assert.equal(participantAvatar.headers.get('content-type'), 'image/png')
+  assert.deepEqual(Buffer.from(await participantAvatar.arrayBuffer()), profileImage)
+  const outsiderAvatar = await request(
+    `/auth/meetings/${firstMeeting.meetingId}/participants/${attendee.user.id}/avatar`,
+    { cookie: outsider.cookie },
+  )
+  assert.equal(outsiderAvatar.status, 404)
+  const attendeeHistory = await request('/meetings/history?status=scheduled', {
+    cookie: attendee.cookie,
+  })
+  assert.equal(attendeeHistory.status, 200)
+  const attendeeResult = (await attendeeHistory.json()).data
+  assert.equal(attendeeResult.total, 1)
+  assert.equal(attendeeResult.meetings[0].meetingId, firstMeeting.meetingId)
+  assert.equal(attendeeResult.meetings[0].participantCount, 1)
+  assert.equal(attendeeResult.meetings[0].isHost, false)
+
+  const isolatedHistory = await request('/meetings/history', { cookie: outsider.cookie })
+  assert.equal((await isolatedHistory.json()).data.total, 0)
+
+  const dateFrom = new Date(updatedStart.getTime() - 24 * 60 * 60 * 1000).toISOString()
+  const dateTo = new Date(updatedStart.getTime() + 24 * 60 * 60 * 1000).toISOString()
+  const filteredHistory = await request(
+    `/meetings/history?search=updated%20quarterly&status=scheduled&from=${encodeURIComponent(dateFrom)}&to=${encodeURIComponent(dateTo)}&page=1&limit=1`,
+    { cookie: host.cookie },
+  )
+  assert.equal(filteredHistory.status, 200)
+  const filteredResult = (await filteredHistory.json()).data
+  assert.equal(filteredResult.total, 1)
+  assert.equal(filteredResult.totalPages, 1)
+  assert.equal(filteredResult.meetings[0].hostName, host.user.name)
+  assert.match(filteredResult.meetings[0].invitationUrl, new RegExp(firstMeeting.meetingId))
+
+  const paginatedHistory = await request('/meetings/history?limit=1&page=1', { cookie: host.cookie })
+  const paginatedResult = (await paginatedHistory.json()).data
+  assert.equal(paginatedResult.total, 2)
+  assert.equal(paginatedResult.totalPages, 2)
+  assert.equal(paginatedResult.meetings.length, 1)
+  const secondPage = await request('/meetings/history?limit=1&page=2', { cookie: host.cookie })
+  const secondPageResult = (await secondPage.json()).data
+  assert.equal(secondPageResult.meetings.length, 1)
+  assert.notEqual(
+    paginatedResult.meetings[0].meetingId,
+    secondPageResult.meetings[0].meetingId,
+  )
+
+  const active = await createMeeting({
+    title: 'Currently active session',
+    hostId: host.user.id,
+    waitingRoomEnabled: false,
+    duration: 60,
+  })
+  active.meeting.status = 'active'
+  active.meeting.startedAt = new Date(Date.now() - 5 * 60 * 1000)
+  await active.meeting.save()
+  const activeHistory = await request('/meetings/history?status=active', { cookie: host.cookie })
+  const activeHistoryResult = (await activeHistory.json()).data
+  assert.equal(activeHistoryResult.total, 1)
+  assert.ok(activeHistoryResult.meetings[0].duration >= 5)
+  assert.ok(activeHistoryResult.meetings[0].duration <= 6)
+  assert.equal(activeHistoryResult.meetings[0].endTime, null)
+
+  const completed = await createMeeting({
+    title: 'Completed session',
+    hostId: host.user.id,
+    waitingRoomEnabled: false,
+    duration: 60,
+  })
+  completed.meeting.status = 'ended'
+  completed.meeting.startedAt = new Date(Date.now() - 60 * 60 * 1000)
+  completed.meeting.endedAt = new Date(completed.meeting.startedAt.getTime() + 46 * 60 * 1000)
+  await completed.meeting.save()
+  const endedHistory = await request('/meetings/history?status=ended', { cookie: host.cookie })
+  const endedHistoryResult = (await endedHistory.json()).data
+  assert.equal(endedHistoryResult.total, 1)
+  assert.equal(endedHistoryResult.meetings[0].duration, 46)
+  assert.equal(
+    new Date(endedHistoryResult.meetings[0].endTime).getTime(),
+    completed.meeting.endedAt.getTime(),
+  )
+
+  const cancelled = await request(`/meetings/${firstMeeting.meetingId}/cancel`, {
+    method: 'POST',
+    cookie: host.cookie,
+  })
+  assert.equal(cancelled.status, 200)
+  assert.equal((await cancelled.json()).data.meeting.status, 'cancelled')
+  const cancelledHistory = await request('/meetings/history?status=cancelled', { cookie: host.cookie })
+  assert.equal((await cancelledHistory.json()).data.total, 1)
+
+  const editCancelled = await request(`/meetings/${firstMeeting.meetingId}`, {
+    method: 'PATCH',
+    cookie: host.cookie,
+    body: updateBody,
+  })
+  assert.equal(editCancelled.status, 409)
+
+  const unauthenticatedEdit = await request(`/meetings/${secondMeeting.meetingId}`, {
+    method: 'PATCH',
+    body: updateBody,
+  })
+  assert.equal(unauthenticatedEdit.status, 401)
 })

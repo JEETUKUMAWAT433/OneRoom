@@ -3,11 +3,16 @@ const { randomBytes } = require('node:crypto')
 const path = require('node:path')
 const { after, before, test } = require('node:test')
 const dotenv = require('dotenv')
-const { TokenVerifier } = require('livekit-server-sdk')
+const {
+  RoomServiceClient,
+  TokenVerifier,
+  TrackSource,
+  TrackType,
+} = require('livekit-server-sdk')
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') })
 
-const testDatabaseName = `meetsphere_livekit_test_${process.pid}_${Date.now()}`
+const testDatabaseName = `ms_lk_${process.pid}_${Date.now()}`
 const databaseUrl = new URL(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017')
 databaseUrl.pathname = `/${testDatabaseName}`
 process.env.MONGODB_URI = databaseUrl.toString()
@@ -22,6 +27,7 @@ process.env.NODE_ENV = 'test'
 const mongoose = require('mongoose')
 const { Meeting, Participant, User } = require('../src/models')
 const app = require('../src/app')
+const { muteMeetingParticipant, removeMeetingParticipant } = require('../src/services/livekitService')
 
 let server
 let apiUrl
@@ -172,11 +178,54 @@ test('LiveKit tokens require active meeting access and grant only room-scoped ca
     }),
   )
   const attendeeClaims = await tokenVerifier.verify(attendeeToken.token)
+  const attendeeRecord = await Participant.findOne({
+    meetingId: scheduledMeeting.id,
+    userId: attendee.user.id,
+  })
+  const meetingRecord = await Meeting.findById(scheduledMeeting.id)
   assert.equal(attendeeClaims.video.room, hostClaims.video.room)
   assert.equal(attendeeClaims.video.roomAdmin, false)
   assert.deepEqual(attendeeClaims.video.canPublishSources, ['camera', 'microphone', 'screen_share'])
   assert.equal(attendeeClaims.attributes.role, 'participant')
+  assert.equal(attendeeClaims.attributes.participantId, attendeeRecord._id.toString())
   assert.notEqual(attendeeClaims.sub, hostClaims.sub)
+
+  const originalListParticipants = RoomServiceClient.prototype.listParticipants
+  const originalMutePublishedTrack = RoomServiceClient.prototype.mutePublishedTrack
+  const originalRemoveParticipant = RoomServiceClient.prototype.removeParticipant
+  const mutedTracks = []
+  const removedParticipants = []
+  RoomServiceClient.prototype.listParticipants = async (room) => {
+    assert.equal(room, `meeting-${scheduledMeeting.id}`)
+    return [{
+      identity: attendeeClaims.sub,
+      name: attendeeRecord.displayName,
+      attributes: attendeeClaims.attributes,
+      tracks: [{ sid: 'TR_audio', type: TrackType.AUDIO, source: TrackSource.MICROPHONE }],
+    }]
+  }
+  RoomServiceClient.prototype.mutePublishedTrack = async (...args) => mutedTracks.push(args)
+  RoomServiceClient.prototype.removeParticipant = async (...args) => removedParticipants.push(args)
+  try {
+    const mutedParticipant = await muteMeetingParticipant(meetingRecord, attendeeClaims.sub)
+    assert.equal(mutedParticipant.participantId, attendeeRecord._id.toString())
+    assert.deepEqual(mutedTracks[0].slice(0, 4), [
+      `meeting-${scheduledMeeting.id}`,
+      attendeeClaims.sub,
+      'TR_audio',
+      true,
+    ])
+
+    const removedParticipant = await removeMeetingParticipant(meetingRecord, attendeeClaims.sub)
+    assert.equal(removedParticipant.participantId, attendeeRecord._id.toString())
+    assert.equal(removedParticipants[0][0], `meeting-${scheduledMeeting.id}`)
+    assert.equal(removedParticipants[0][1], attendeeClaims.sub)
+    assert.equal(typeof removedParticipants[0][2].revokeTokenTs, 'bigint')
+  } finally {
+    RoomServiceClient.prototype.listParticipants = originalListParticipants
+    RoomServiceClient.prototype.mutePublishedTrack = originalMutePublishedTrack
+    RoomServiceClient.prototype.removeParticipant = originalRemoveParticipant
+  }
 
   const outsiderToken = await request(`/meetings/${scheduledMeeting.meetingId}/livekit-token`, {
     method: 'POST',

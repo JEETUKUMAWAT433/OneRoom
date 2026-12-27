@@ -16,6 +16,11 @@ const {
   waitingRoom,
 } = require('./socketUtils')
 const logger = require('../utils/logger')
+const { createUserNotification } = require('../services/authService')
+const {
+  muteMeetingParticipant,
+  removeMeetingParticipant,
+} = require('../services/livekitService')
 
 const disconnectCleanup = new Map()
 
@@ -90,6 +95,9 @@ async function getMeetingMember(socket, meetingId, { allowPending = false, requi
   }
   if (participant.admissionStatus !== 'admitted' && participant.admissionStatus !== 'pending') {
     throw new ApiError(403, 'MEETING_MEMBERSHIP_REQUIRED', 'You are not a member of this meeting.')
+  }
+  if (meeting.locked && participant.connectionStatus !== 'connected') {
+    throw new ApiError(423, 'MEETING_LOCKED', 'The host has locked this meeting to new participants.')
   }
   if (requireActive && meeting.status !== 'active') {
     throw new ApiError(409, 'MEETING_NOT_ACTIVE', 'The host has not started this meeting.')
@@ -322,11 +330,86 @@ function registerMeetingSocket(io, socket) {
       participantId: result.id,
       admissionStatus: result.admissionStatus,
     })
+    io.to(hostRoom(id)).emit('waiting-room-updated', {
+      meetingId: id,
+      participantId: result.id,
+      admissionStatus: result.admissionStatus,
+    })
     return { participant: result }
   }
 
   registerSocketRequest(socket, 'admit-participant', (payload) => decideAdmission(payload, 'admitted'))
   registerSocketRequest(socket, 'reject-participant', (payload) => decideAdmission(payload, 'denied'))
+
+  registerSocketRequest(socket, 'set-meeting-lock', async (payload) => {
+    assertPayload(payload, ['meetingId', 'locked'])
+    const id = getMeetingId(payload)
+    const { meeting, isHost } = await getJoinedMeetingMember(socket, id, { requireActive: true })
+    if (!isHost) {
+      throw new ApiError(403, 'HOST_PERMISSION_REQUIRED', 'Only the meeting host can lock this meeting.')
+    }
+    if (typeof payload.locked !== 'boolean') {
+      throw new ApiError(400, 'INVALID_MEETING_LOCK', 'Meeting lock must be true or false.')
+    }
+    meeting.locked = payload.locked
+    await meeting.save()
+    const eventData = { meetingId: id, locked: meeting.locked }
+    io.to(meetingRoom(id)).emit('meeting-lock-changed', eventData)
+    io.to(waitingRoom(id)).emit('meeting-lock-changed', eventData)
+    return eventData
+  })
+
+  async function moderateParticipant(payload, action) {
+    assertPayload(payload, ['meetingId', 'participantIdentity'])
+    const id = getMeetingId(payload)
+    const { meeting, isHost } = await getJoinedMeetingMember(socket, id, { requireActive: true })
+    if (!isHost) {
+      throw new ApiError(403, 'HOST_PERMISSION_REQUIRED', 'Only the meeting host can manage participants.')
+    }
+    if (
+      typeof payload.participantIdentity !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(payload.participantIdentity)
+    ) {
+      throw new ApiError(400, 'INVALID_PARTICIPANT_IDENTITY', 'Participant identity is invalid.')
+    }
+
+    const result = action === 'mute'
+      ? await muteMeetingParticipant(meeting, payload.participantIdentity)
+      : await removeMeetingParticipant(meeting, payload.participantIdentity)
+    if (action === 'mute') return result
+
+    const participant = await Participant.findOne({
+      _id: result.participantId,
+      meetingId: meeting._id,
+      admissionStatus: 'admitted',
+      role: { $ne: 'host' },
+    })
+    if (!participant) {
+      throw new ApiError(404, 'PARTICIPANT_NOT_FOUND', 'The participant is no longer in this meeting.')
+    }
+    if (!participant.userId) {
+      meeting.guestAccessEnabled = false
+      await meeting.save()
+    }
+    participant.admissionStatus = 'denied'
+    participant.removedAt = new Date()
+    await participant.save()
+
+    const eventData = {
+      meetingId: id,
+      participantId: participant._id.toString(),
+      displayName: participant.displayName,
+    }
+    const targetSockets = await io.in(participantRoom(eventData.participantId)).fetchSockets()
+    for (const targetSocket of targetSockets) {
+      targetSocket.emit('participant-removed', eventData)
+      await leaveMembership(io, targetSocket, id)
+    }
+    return eventData
+  }
+
+  registerSocketRequest(socket, 'mute-participant', (payload) => moderateParticipant(payload, 'mute'))
+  registerSocketRequest(socket, 'remove-participant', (payload) => moderateParticipant(payload, 'remove'))
 
   registerSocketRequest(socket, 'end-meeting', async (payload) => {
     assertPayload(payload, ['meetingId'])
@@ -339,9 +422,29 @@ function registerMeetingSocket(io, socket) {
       throw new ApiError(409, 'MEETING_NOT_ACTIVE', 'Only an active meeting can be ended.')
     }
 
-    meeting.status = 'ended'
-    await meeting.save()
     const endedAt = new Date()
+    meeting.status = 'ended'
+    meeting.endedAt = endedAt
+    await meeting.save()
+    const participantUserIds = await Participant.distinct('userId', {
+      meetingId: meeting._id,
+      userId: { $ne: null },
+    })
+    const notificationUserIds = new Map(
+      [...participantUserIds, meeting.hostId].map((userId) => [userId.toString(), userId]),
+    )
+    const notificationResults = await Promise.allSettled(
+      [...notificationUserIds.values()].map((userId) => createUserNotification(userId, {
+        type: 'meeting-event',
+        title: 'Meeting ended',
+        message: `${meeting.title} has ended.`,
+        meetingId: meeting.meetingId,
+        dedupeKey: `ended:${meeting._id}:${userId}`,
+      })),
+    )
+    notificationResults
+      .filter((result) => result.status === 'rejected')
+      .forEach((result) => logger.error(`Meeting end notification failed (${result.reason?.name || 'Error'}).`))
     const eventData = { meetingId: id, endedAt }
     io.to(meetingRoom(id)).emit('meeting-ended', eventData)
     io.to(waitingRoom(id)).emit('meeting-ended', eventData)

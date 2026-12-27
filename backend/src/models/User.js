@@ -7,6 +7,31 @@ function removeSensitiveFields(_document, result) {
   return result
 }
 
+const userPreferencesSchema = new mongoose.Schema(
+  {
+    theme: {
+      type: String,
+      enum: ['light', 'dark'],
+      default: 'light',
+    },
+    devices: {
+      audioDeviceId: { type: String, maxlength: 512, default: '' },
+      videoDeviceId: { type: String, maxlength: 512, default: '' },
+    },
+    notifications: {
+      upcomingMeetings: { type: Boolean, default: true },
+      meetingInvitations: { type: Boolean, default: true },
+      waitingRoom: { type: Boolean, default: true },
+      meetingEvents: { type: Boolean, default: true },
+    },
+    privacy: {
+      allowMeetingInvitations: { type: Boolean, default: true },
+      shareProfilePicture: { type: Boolean, default: true },
+    },
+  },
+  { _id: false },
+)
+
 const userSchema = new mongoose.Schema(
   {
     name: {
@@ -35,11 +60,14 @@ const userSchema = new mongoose.Schema(
     avatar: {
       type: String,
       trim: true,
-      maxlength: 2048,
+      maxlength: 700_000,
       default: '',
       validate: {
         validator(value) {
           if (!value) return true
+          if (/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+            return true
+          }
           try {
             return ['http:', 'https:'].includes(new URL(value).protocol)
           } catch {
@@ -48,6 +76,10 @@ const userSchema = new mongoose.Schema(
         },
         message: 'Avatar must be a valid HTTP or HTTPS URL.',
       },
+    },
+    preferences: {
+      type: userPreferencesSchema,
+      default: () => ({}),
     },
   },
   {

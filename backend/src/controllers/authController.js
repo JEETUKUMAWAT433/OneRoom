@@ -3,7 +3,15 @@ const {
   getClearCookieOptions,
   getSessionCookieOptions,
 } = require('../config/auth')
-const { loginUser, registerUser } = require('../services/authService')
+const {
+  getUserNotifications,
+  getMeetingParticipantAvatar,
+  loginUser,
+  markNotificationRead,
+  registerUser,
+  updateUserPreferences,
+  updateUserProfile,
+} = require('../services/authService')
 const { sendSuccess } = require('../utils/apiResponse')
 
 function serializeUser(user) {
@@ -14,6 +22,7 @@ function serializeUser(user) {
     avatar: user.avatar,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
+    preferences: user.preferences,
   }
 }
 
@@ -45,4 +54,59 @@ function getCurrentUser(request, response) {
   return sendSuccess(response, { user: serializeUser(request.user) })
 }
 
-module.exports = { getCurrentUser, login, logout, register }
+async function updateProfile(request, response) {
+  const user = await updateUserProfile(request.user._id, request.body)
+  return sendSuccess(response, { user: serializeUser(user) })
+}
+
+async function updatePreferences(request, response) {
+  const user = await updateUserPreferences(request.user._id, request.body)
+  return sendSuccess(response, { user: serializeUser(user) })
+}
+
+async function notifications(request, response) {
+  const items = await getUserNotifications(request.user._id)
+  return sendSuccess(response, { notifications: items })
+}
+
+async function readNotification(request, response) {
+  const notification = await markNotificationRead(request.user._id, request.params.notificationId)
+  return sendSuccess(response, {
+    notification: {
+      id: notification._id.toString(),
+      type: notification.type,
+      title: notification.title,
+      message: notification.message,
+      meetingId: notification.meetingId,
+      readAt: notification.readAt,
+      createdAt: notification.createdAt,
+    },
+  })
+}
+
+async function meetingParticipantAvatar(request, response) {
+  const { contentType, image } = await getMeetingParticipantAvatar(
+    request.user._id,
+    request.params.meetingId,
+    request.params.userId,
+  )
+  response.set({
+    'Cache-Control': 'private, max-age=300',
+    'Content-Length': image.length,
+    'Content-Type': contentType,
+    'X-Content-Type-Options': 'nosniff',
+  })
+  return response.status(200).send(image)
+}
+
+module.exports = {
+  getCurrentUser,
+  login,
+  logout,
+  meetingParticipantAvatar,
+  notifications,
+  readNotification,
+  register,
+  updatePreferences,
+  updateProfile,
+}

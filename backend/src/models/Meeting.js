@@ -47,6 +47,12 @@ const meetingSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    timeZone: {
+      type: String,
+      required: true,
+      default: 'UTC',
+      maxlength: 100,
+    },
     duration: {
       type: Number,
       min: 1,
@@ -67,11 +73,19 @@ const meetingSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    endedAt: {
+      type: Date,
+      default: null,
+    },
     waitingRoomEnabled: {
       type: Boolean,
       default: false,
     },
     guestAccessEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    locked: {
       type: Boolean,
       default: false,
     },

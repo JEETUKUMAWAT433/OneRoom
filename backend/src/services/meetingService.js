@@ -1,8 +1,9 @@
 const crypto = require('crypto')
-const { Meeting, Participant } = require('../models')
+const { Meeting, Participant, User } = require('../models')
 const ApiError = require('../utils/ApiError')
 const env = require('../config/env')
 const { comparePassword, hashPassword } = require('./passwordService')
+const { createUserNotification } = require('./authService')
 
 const MEETING_ID_ATTEMPTS = 3
 const MEETING_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/
@@ -27,6 +28,8 @@ async function createMeeting(
     waitingRoomEnabled,
     guestAccessEnabled = false,
     scheduledAt,
+    duration = 60,
+    timeZone = 'UTC',
   },
   { idGenerator = generateMeetingId } = {},
 ) {
@@ -61,6 +64,8 @@ async function createMeeting(
       waitingRoomEnabled,
       guestAccessEnabled,
       scheduledAt: scheduledAt ? new Date(scheduledAt) : null,
+      duration,
+      timeZone,
       status: 'scheduled',
     })
 
@@ -100,6 +105,7 @@ async function assertMeetingJoinable(meeting) {
   if (getMeetingExpiry(meeting) <= new Date()) {
     if (meeting.status !== 'ended') {
       meeting.status = 'ended'
+      meeting.endedAt = new Date()
       await meeting.save()
     }
     throw new ApiError(410, 'MEETING_EXPIRED', 'This meeting has expired.')
@@ -170,8 +176,25 @@ async function joinMeeting(meetingId, { user, displayName, password }) {
     }
   }
 
-  const participant = await findOrCreateParticipant(meeting, user?._id)
-  const waiting = meeting.waitingRoomEnabled
+  const existingParticipant = user
+    ? await Participant.findOne({ meetingId: meeting._id, userId: user._id })
+    : null
+  if (existingParticipant?.removedAt) {
+    throw new ApiError(403, 'PARTICIPANT_REMOVED', 'The host removed you from this meeting.')
+  }
+  if (
+    meeting.locked &&
+    (
+      !existingParticipant ||
+      existingParticipant.admissionStatus !== 'admitted' ||
+      existingParticipant.connectionStatus !== 'connected'
+    )
+  ) {
+    throw new ApiError(423, 'MEETING_LOCKED', 'The host has locked this meeting to new participants.')
+  }
+
+  const participant = existingParticipant || await findOrCreateParticipant(meeting, user?._id)
+  const waiting = meeting.waitingRoomEnabled && participant.admissionStatus !== 'admitted'
   const token = createJoinAccessToken()
   setParticipantAccess(participant, meeting, user, displayName, waiting, token)
 
@@ -271,7 +294,46 @@ async function updateParticipantAdmission(meetingId, hostId, participantId, admi
   participant.admissionStatus = admissionStatus
   participant.connectionStatus = 'disconnected'
   await participant.save()
+  if (admissionStatus === 'admitted' && participant.userId) {
+    await createUserNotification(participant.userId, {
+      type: 'waiting-room',
+      title: 'Your meeting request was approved',
+      message: `You can now join ${meeting.title}.`,
+      meetingId: meeting.meetingId,
+    })
+  }
   return { id: participant._id.toString(), admissionStatus: participant.admissionStatus }
+}
+
+async function inviteMeetingParticipant(meetingId, hostId, email) {
+  const meeting = await Meeting.findOne({ meetingId, hostId })
+  if (!meeting) throw new ApiError(404, 'MEETING_NOT_FOUND', 'Meeting was not found.')
+  if (!['scheduled', 'active'].includes(meeting.status)) {
+    throw new ApiError(409, 'MEETING_NOT_INVITABLE', 'This meeting is no longer accepting invitations.')
+  }
+
+  const invitee = await User.findOne({ email: email.trim().toLowerCase() })
+  if (!invitee) throw new ApiError(404, 'INVITEE_NOT_FOUND', 'No OneRoom account uses that email address.')
+  if (invitee._id.equals(hostId)) {
+    throw new ApiError(400, 'CANNOT_INVITE_SELF', 'You cannot invite yourself to your meeting.')
+  }
+  if (invitee.preferences.privacy.allowMeetingInvitations === false) {
+    throw new ApiError(403, 'INVITATIONS_DISABLED', 'This user does not accept meeting invitations.')
+  }
+
+  await createUserNotification(invitee._id, {
+    type: 'meeting-invitation',
+    title: 'Meeting invitation',
+    message: `${meeting.title} — invited by ${await getHostName(hostId)}.`,
+    meetingId: meeting.meetingId,
+    dedupeKey: `invite:${meeting._id}:${invitee._id}`,
+  })
+  return { meetingId: meeting.meetingId, email: invitee.email }
+}
+
+async function getHostName(hostId) {
+  const host = await User.findById(hostId).select('name')
+  return host?.name || 'the host'
 }
 
 async function startMeeting(meetingId, hostId) {
@@ -289,21 +351,227 @@ async function startMeeting(meetingId, hostId) {
   await assertMeetingJoinable(meeting)
   meeting.status = 'active'
   meeting.startedAt = new Date()
+  meeting.endedAt = null
   await meeting.save()
   return meeting
 }
 
+async function updateScheduledMeeting(meetingId, hostId, updates) {
+  const meeting = await Meeting.findOne({ meetingId, hostId }).select('+passwordHash')
+  if (!meeting) throw new ApiError(404, 'MEETING_NOT_FOUND', 'Meeting was not found.')
+  if (meeting.status !== 'scheduled') {
+    throw new ApiError(409, 'MEETING_NOT_EDITABLE', 'Only scheduled meetings can be edited.')
+  }
+
+  meeting.title = updates.title
+  meeting.description = updates.description
+  meeting.scheduledAt = new Date(updates.scheduledAt)
+  meeting.duration = updates.duration
+  meeting.timeZone = updates.timeZone
+  meeting.waitingRoomEnabled = updates.waitingRoomEnabled
+  if (updates.guestAccessEnabled !== undefined) {
+    meeting.guestAccessEnabled = updates.guestAccessEnabled
+  }
+  if (updates.password === null) {
+    meeting.passwordHash = undefined
+  } else if (typeof updates.password === 'string') {
+    meeting.passwordHash = await hashPassword(updates.password)
+  }
+
+  await meeting.save()
+  return meeting
+}
+
+async function cancelScheduledMeeting(meetingId, hostId) {
+  const meeting = await Meeting.findOne({ meetingId, hostId })
+  if (!meeting) throw new ApiError(404, 'MEETING_NOT_FOUND', 'Meeting was not found.')
+  if (meeting.status !== 'scheduled') {
+    throw new ApiError(409, 'MEETING_NOT_CANCELLABLE', 'Only scheduled meetings can be cancelled.')
+  }
+
+  meeting.status = 'cancelled'
+  await meeting.save()
+  return meeting
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+async function getMeetingHistory(userId, { search, status, from, to, page = 1, limit = 20 } = {}) {
+  const historyNow = new Date()
+  const participantMeetingIds = await Participant.distinct('meetingId', {
+    userId,
+    joinedAt: { $ne: null },
+  })
+  const filters = [
+    { $or: [{ hostId: userId }, { _id: { $in: participantMeetingIds } }] },
+  ]
+  if (status) filters.push({ status })
+  if (search) {
+    const expression = new RegExp(escapeRegExp(search.trim()), 'i')
+    filters.push({ $or: [{ title: expression }, { meetingId: expression }] })
+  }
+
+  const pipeline = [
+    { $match: { $and: filters } },
+    {
+      $addFields: {
+        historyStart: { $ifNull: ['$startedAt', { $ifNull: ['$scheduledAt', '$createdAt'] }] },
+      },
+    },
+  ]
+  const dateRange = {}
+  if (from) dateRange.$gte = from
+  if (to) dateRange.$lte = to
+  if (Object.keys(dateRange).length) pipeline.push({ $match: { historyStart: dateRange } })
+
+  const offset = (page - 1) * limit
+  pipeline.push(
+    { $sort: { historyStart: -1, _id: -1 } },
+    {
+      $facet: {
+        meetings: [
+          { $skip: offset },
+          { $limit: limit },
+          {
+            $lookup: {
+              from: Participant.collection.name,
+              let: { meetingId: '$_id' },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $and: [
+                        { $eq: ['$meetingId', '$$meetingId'] },
+                        { $ne: ['$joinedAt', null] },
+                      ],
+                    },
+                  },
+                },
+                { $count: 'count' },
+              ],
+              as: 'participantSummary',
+            },
+          },
+          {
+            $lookup: {
+              from: User.collection.name,
+              localField: 'hostId',
+              foreignField: '_id',
+              pipeline: [{ $project: { name: 1 } }],
+              as: 'host',
+            },
+          },
+          {
+            $addFields: {
+              participantCount: {
+                $ifNull: [{ $arrayElemAt: ['$participantSummary.count', 0] }, 0],
+              },
+              hostName: { $ifNull: [{ $arrayElemAt: ['$host.name', 0] }, 'Unknown host'] },
+              historyEnd: {
+                $ifNull: [
+                  '$endedAt',
+                  {
+                    $cond: [
+                      { $eq: ['$status', 'ended'] },
+                      {
+                        $add: [
+                          { $ifNull: ['$startedAt', '$scheduledAt'] },
+                          { $multiply: ['$duration', 60_000] },
+                        ],
+                      },
+                      null,
+                    ],
+                  },
+                ],
+              },
+              historyDuration: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ['$status', 'ended'] },
+                      { $ne: ['$startedAt', null] },
+                      { $ne: ['$endedAt', null] },
+                    ],
+                  },
+                  {
+                    $max: [
+                      1,
+                      { $ceil: { $divide: [{ $subtract: ['$endedAt', '$startedAt'] }, 60_000] } },
+                    ],
+                  },
+                  {
+                    $cond: [
+                      {
+                        $and: [
+                          { $eq: ['$status', 'active'] },
+                          { $ne: ['$startedAt', null] },
+                        ],
+                      },
+                      {
+                        $max: [
+                          1,
+                          { $ceil: { $divide: [{ $subtract: [historyNow, '$startedAt'] }, 60_000] } },
+                        ],
+                      },
+                      '$duration',
+                    ],
+                  },
+                ],
+              },
+              isHost: { $eq: ['$hostId', userId] },
+            },
+          },
+          {
+            $project: {
+              meetingId: 1,
+              title: 1,
+              hostName: 1,
+              isHost: 1,
+              status: 1,
+              timeZone: 1,
+              duration: '$historyDuration',
+              participantCount: 1,
+              startTime: '$historyStart',
+              endTime: '$historyEnd',
+            },
+          },
+        ],
+        total: [{ $count: 'count' }],
+      },
+    },
+  )
+
+  const [result] = await Meeting.aggregate(pipeline)
+  const total = result?.total[0]?.count || 0
+  return {
+    meetings: (result?.meetings || []).map((meeting) => ({
+      ...meeting,
+      invitationUrl: createInvitationUrl(meeting.meetingId),
+    })),
+    page,
+    limit,
+    total,
+    totalPages: Math.ceil(total / limit),
+  }
+}
+
 module.exports = {
   assertMeetingJoinable,
+  cancelScheduledMeeting,
   createInvitationUrl,
   createMeeting,
   findParticipantForToken,
   generateMeetingId,
   getMeeting,
   getMeetingForAccess,
+  getMeetingHistory,
   getJoinStatus,
+  inviteMeetingParticipant,
   getWaitingParticipants,
   joinMeeting,
   startMeeting,
+  updateScheduledMeeting,
   updateParticipantAdmission,
 }

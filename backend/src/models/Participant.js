@@ -52,6 +52,10 @@ const participantSchema = new mongoose.Schema({
       message: 'leftAt cannot be earlier than joinedAt.',
     },
   },
+  removedAt: {
+    type: Date,
+    default: null,
+  },
   connectionStatus: {
     type: String,
     enum: ['waiting', 'connected', 'disconnected'],

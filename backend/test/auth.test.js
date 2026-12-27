@@ -7,7 +7,7 @@ const jwt = require('jsonwebtoken')
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') })
 
-const testDatabaseName = `meetsphere_auth_test_${process.pid}_${Date.now()}`
+const testDatabaseName = `ms_auth_${process.pid}_${Date.now()}`
 const databaseUrl = new URL(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017')
 databaseUrl.pathname = `/${testDatabaseName}`
 process.env.MONGODB_URI = databaseUrl.toString()
@@ -17,7 +17,7 @@ process.env.CLIENT_URL = 'http://localhost:5173'
 process.env.NODE_ENV = 'test'
 
 const mongoose = require('mongoose')
-const { User } = require('../src/models')
+const { Notification, User } = require('../src/models')
 const { getSessionCookieOptions } = require('../src/config/auth')
 const app = require('../src/app')
 
@@ -26,7 +26,7 @@ let apiUrl
 
 before(async () => {
   await mongoose.connect(process.env.MONGODB_URI)
-  await User.init()
+  await Promise.all([User.init(), Notification.init()])
   server = app.listen(0, '127.0.0.1')
   await new Promise((resolve, reject) => {
     server.once('listening', resolve)
@@ -171,4 +171,154 @@ test('registration, login, session protection, and logout work securely', async 
   assert.match(logout.headers.get('set-cookie'), /Expires=Thu, 01 Jan 1970/i)
   const afterLogout = await request('/me')
   assert.equal(afterLogout.status, 401)
+})
+
+test('profile uploads, settings, and notifications are validated and restricted to their owner', async () => {
+  const first = await request('/register', {
+    method: 'POST',
+    body: {
+      name: 'Account Owner',
+      email: 'account-owner@example.test',
+      password: 'account-password-42',
+      confirmPassword: 'account-password-42',
+    },
+  })
+  assert.equal(first.status, 201)
+  const ownerCookie = readCookie(first)
+  const owner = (await first.json()).data.user
+  assert.equal(owner.preferences.theme, 'light')
+  assert.equal(owner.preferences.notifications.upcomingMeetings, true)
+
+  const second = await request('/register', {
+    method: 'POST',
+    body: {
+      name: 'Other Account',
+      email: 'other-account@example.test',
+      password: 'account-password-42',
+      confirmPassword: 'account-password-42',
+    },
+  })
+  assert.equal(second.status, 201)
+  const otherCookie = readCookie(second)
+
+  const unauthorizedProfile = await request('/profile', {
+    method: 'PATCH',
+    body: { name: 'Changed Name' },
+  })
+  assert.equal(unauthorizedProfile.status, 401)
+
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])
+  const profileUpdate = await request('/profile', {
+    method: 'PATCH',
+    cookie: ownerCookie,
+    body: {
+      name: 'Updated Owner',
+      email: 'updated-owner@example.test',
+      avatar: `data:image/png;base64,${pngBytes.toString('base64')}`,
+      currentPassword: 'account-password-42',
+    },
+  })
+  assert.equal(profileUpdate.status, 200)
+  const updatedOwner = (await profileUpdate.json()).data.user
+  assert.equal(updatedOwner.name, 'Updated Owner')
+  assert.equal(updatedOwner.email, 'updated-owner@example.test')
+  assert.match(updatedOwner.avatar, /^data:image\/png;base64,/)
+  assert.ok(updatedOwner.createdAt)
+  assert.equal(Object.hasOwn(updatedOwner, 'password'), false)
+
+  const unconfirmedEmailChange = await request('/profile', {
+    method: 'PATCH',
+    cookie: ownerCookie,
+    body: { email: 'unconfirmed@example.test' },
+  })
+  assert.equal(unconfirmedEmailChange.status, 401)
+  const incorrectPasswordChange = await request('/profile', {
+    method: 'PATCH',
+    cookie: ownerCookie,
+    body: { email: 'unconfirmed@example.test', currentPassword: 'wrong-password' },
+  })
+  assert.equal(incorrectPasswordChange.status, 401)
+
+  const duplicateEmail = await request('/profile', {
+    method: 'PATCH',
+    cookie: ownerCookie,
+    body: { email: 'other-account@example.test', currentPassword: 'account-password-42' },
+  })
+  assert.equal(duplicateEmail.status, 409)
+  const invalidImage = await request('/profile', {
+    method: 'PATCH',
+    cookie: ownerCookie,
+    body: { avatar: `data:image/png;base64,${Buffer.from('not an image').toString('base64')}` },
+  })
+  assert.equal(invalidImage.status, 400)
+  const tooLongName = await request('/profile', {
+    method: 'PATCH',
+    cookie: ownerCookie,
+    body: { name: 'x'.repeat(81) },
+  })
+  assert.equal(tooLongName.status, 400)
+
+  const settings = await request('/settings', {
+    method: 'PUT',
+    cookie: ownerCookie,
+    body: {
+      theme: 'dark',
+      devices: { audioDeviceId: 'mic-device-id', videoDeviceId: 'camera-device-id' },
+      notifications: {
+        upcomingMeetings: false,
+        meetingInvitations: true,
+        waitingRoom: false,
+        meetingEvents: true,
+      },
+      privacy: { allowMeetingInvitations: false, shareProfilePicture: false },
+    },
+  })
+  assert.equal(settings.status, 200)
+  const savedPreferences = (await settings.json()).data.user.preferences
+  assert.equal(savedPreferences.theme, 'dark')
+  assert.equal(savedPreferences.devices.audioDeviceId, 'mic-device-id')
+  assert.equal(savedPreferences.devices.videoDeviceId, 'camera-device-id')
+  assert.equal(savedPreferences.notifications.upcomingMeetings, false)
+  assert.equal(savedPreferences.notifications.waitingRoom, false)
+  assert.equal(savedPreferences.privacy.allowMeetingInvitations, false)
+  assert.equal(savedPreferences.privacy.shareProfilePicture, false)
+
+  const persistedSettings = await request('/me', { cookie: ownerCookie })
+  assert.equal((await persistedSettings.json()).data.user.preferences.theme, 'dark')
+  const unauthorizedSettings = await request('/settings', {
+    method: 'PUT',
+    body: { theme: 'light' },
+  })
+  assert.equal(unauthorizedSettings.status, 401)
+  const invalidSettings = await request('/settings', {
+    method: 'PUT',
+    cookie: ownerCookie,
+    body: { theme: 'system' },
+  })
+  assert.equal(invalidSettings.status, 400)
+
+  const invitation = await Notification.create({
+    userId: owner.id,
+    type: 'meeting-invitation',
+    title: 'Meeting invitation',
+    message: 'You have been invited.',
+    meetingId: 'meeting_1234567890',
+  })
+  const invitationNotice = await request('/notifications', { cookie: ownerCookie })
+  assert.equal(invitationNotice.status, 200)
+  const invitationItems = (await invitationNotice.json()).data.notifications
+  assert.equal(invitationItems.length, 1)
+  assert.equal(invitationItems[0].type, 'meeting-invitation')
+
+  const unauthorizedRead = await request(`/notifications/${invitation.id}/read`, {
+    method: 'PATCH',
+    cookie: otherCookie,
+  })
+  assert.equal(unauthorizedRead.status, 404)
+  const authorizedRead = await request(`/notifications/${invitation.id}/read`, {
+    method: 'PATCH',
+    cookie: ownerCookie,
+  })
+  assert.equal(authorizedRead.status, 200)
+  assert.ok((await authorizedRead.json()).data.notification.readAt)
 })

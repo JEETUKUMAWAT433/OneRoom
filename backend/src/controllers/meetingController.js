@@ -2,12 +2,16 @@ const ApiError = require('../utils/ApiError')
 const { sendSuccess } = require('../utils/apiResponse')
 const {
   createInvitationUrl,
+  cancelScheduledMeeting,
   createMeeting,
   getMeetingForAccess,
+  getMeetingHistory,
   getJoinStatus,
+  inviteMeetingParticipant,
   getWaitingParticipants,
   joinMeeting,
   startMeeting,
+  updateScheduledMeeting,
   updateParticipantAdmission,
 } = require('../services/meetingService')
 const { createLiveKitToken } = require('../services/livekitService')
@@ -22,10 +26,13 @@ function serializeMeeting(meeting, isHost = false, displayName = '') {
     passwordProtected: Boolean(meeting.passwordHash),
     scheduledAt: meeting.scheduledAt,
     duration: meeting.duration,
+    timeZone: meeting.timeZone,
     status: meeting.status,
     startedAt: meeting.startedAt,
+    endedAt: meeting.endedAt,
     waitingRoomEnabled: meeting.waitingRoomEnabled,
     guestAccessEnabled: meeting.guestAccessEnabled,
+    locked: meeting.locked,
     isHost,
     displayName,
     createdAt: meeting.createdAt,
@@ -41,6 +48,8 @@ async function create(request, response) {
     waitingRoomEnabled,
     guestAccessEnabled,
     scheduledAt,
+    duration,
+    timeZone,
   } = request.body
   const { meeting } = await createMeeting({
     title,
@@ -49,6 +58,8 @@ async function create(request, response) {
     waitingRoomEnabled,
     guestAccessEnabled,
     scheduledAt,
+    duration,
+    timeZone,
     hostId: request.user._id,
   })
 
@@ -124,6 +135,46 @@ async function start(request, response) {
   return sendSuccess(response, { meeting: serializeMeeting(meeting, true, request.user.name) })
 }
 
+async function updateScheduled(request, response) {
+  const meeting = await updateScheduledMeeting(
+    request.params.meetingId,
+    request.user._id,
+    request.body,
+  )
+  return sendSuccess(response, {
+    meeting: serializeMeeting(meeting, true, request.user.name),
+  })
+}
+
+async function cancelScheduled(request, response) {
+  const meeting = await cancelScheduledMeeting(request.params.meetingId, request.user._id)
+  return sendSuccess(response, {
+    meeting: serializeMeeting(meeting, true, request.user.name),
+  })
+}
+
+async function invite(request, response) {
+  const result = await inviteMeetingParticipant(
+    request.params.meetingId,
+    request.user._id,
+    request.body.email,
+  )
+  return sendSuccess(response, { invitation: result }, 201)
+}
+
+async function history(request, response) {
+  const { search, status, from, to, page, limit } = request.query
+  const result = await getMeetingHistory(request.user._id, {
+    search,
+    status,
+    from: from ? new Date(from) : undefined,
+    to: to ? new Date(to) : undefined,
+    page: page === undefined ? 1 : Number(page),
+    limit: limit === undefined ? 20 : Number(limit),
+  })
+  return sendSuccess(response, result)
+}
+
 async function livekitToken(request, response) {
   const token = await createLiveKitToken(request.params.meetingId, {
     user: request.user,
@@ -134,12 +185,16 @@ async function livekitToken(request, response) {
 
 module.exports = {
   admitParticipant,
+  cancelScheduled,
   create,
   denyParticipant,
   get,
+  history,
+  invite,
   join,
   joinStatus,
   livekitToken,
   start,
+  updateScheduled,
   waitingParticipants,
 }
