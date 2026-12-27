@@ -36,6 +36,7 @@ function ToolbarButton({
   disabled = false,
   loading = false,
   pressed,
+  iconOnly = false,
   onClick,
 }) {
   const colorClass = danger
@@ -59,7 +60,7 @@ function ToolbarButton({
       ) : (
         <Icon className="size-5 shrink-0" aria-hidden="true" />
       )}
-      <span className="hidden sm:inline">{label}</span>
+      <span className={iconOnly ? 'sr-only' : 'hidden sm:inline'}>{label}</span>
     </button>
   )
 }
@@ -190,6 +191,7 @@ export default function MeetingStage({
           active={isMicrophoneEnabled}
           danger={!isMicrophoneEnabled}
           pressed={isMicrophoneEnabled}
+          iconOnly
           loading={pendingControl === 'audio'}
           disabled={!canControlMedia}
           onClick={toggleMicrophone}
@@ -200,6 +202,7 @@ export default function MeetingStage({
           active={isCameraEnabled}
           danger={!isCameraEnabled}
           pressed={isCameraEnabled}
+          iconOnly
           loading={pendingControl === 'video'}
           disabled={!canControlMedia}
           onClick={toggleCamera}

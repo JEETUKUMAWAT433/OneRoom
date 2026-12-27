@@ -211,8 +211,10 @@ export default function MeetingLobby() {
   const { meeting, loading, error, reload } = useMeeting(meetingId)
   const media = useMediaDevices()
   const videoRef = useRef(null)
+  const copyTimeoutRef = useRef(null)
   const [notice, setNotice] = useState('')
   const [noticeVariant, setNoticeVariant] = useState('success')
+  const [copiedLabel, setCopiedLabel] = useState('')
   const [starting, setStarting] = useState(false)
   const [requestRefresh, setRequestRefresh] = useState(0)
   const handleAdmissionRequest = useCallback(() => {
@@ -229,6 +231,8 @@ export default function MeetingLobby() {
     if (videoRef.current) videoRef.current.srcObject = media.videoStream
   }, [media.videoStream])
 
+  useEffect(() => () => window.clearTimeout(copyTimeoutRef.current), [])
+
   useEffect(() => {
     if (!meeting || meeting.isHost || meeting.status !== 'scheduled') return undefined
     const interval = window.setInterval(reload, 5000)
@@ -236,9 +240,13 @@ export default function MeetingLobby() {
   }, [meeting?.isHost, meeting?.status, reload])
 
   async function copyValue(value, label) {
+    window.clearTimeout(copyTimeoutRef.current)
+    setCopiedLabel('')
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Clipboard is unavailable.')
       await navigator.clipboard.writeText(value)
+      setCopiedLabel(label)
+      copyTimeoutRef.current = window.setTimeout(() => setCopiedLabel(''), 2000)
       setNoticeVariant('success')
       setNotice(`${label} copied.`)
     } catch {
@@ -401,26 +409,26 @@ export default function MeetingLobby() {
                       {meeting.meetingId}
                     </p>
                     <Button
-                      variant="secondary"
+                      variant={copiedLabel === 'Meeting ID' ? 'primary' : 'secondary'}
                       size="sm"
-                      icon={RiFileCopyLine}
-                      className="mt-2"
+                      icon={copiedLabel === 'Meeting ID' ? RiCheckLine : RiFileCopyLine}
+                      className={`mt-2 transition-all duration-200 ${copiedLabel === 'Meeting ID' ? 'motion-safe:animate-pulse' : ''}`}
                       onClick={() => copyValue(meeting.meetingId, 'Meeting ID')}
                     >
-                      Copy ID
+                      {copiedLabel === 'Meeting ID' ? 'Copied!' : 'Copy ID'}
                     </Button>
                   </div>
                   <div>
                     <p className="text-xs font-medium uppercase tracking-wide text-ink-muted">Invitation link</p>
                     <p className="mt-1 break-all text-sm text-ink">{meeting.invitationUrl}</p>
                     <Button
-                      variant="secondary"
+                      variant={copiedLabel === 'Invitation link' ? 'primary' : 'secondary'}
                       size="sm"
-                      icon={RiFileCopyLine}
-                      className="mt-2"
+                      icon={copiedLabel === 'Invitation link' ? RiCheckLine : RiFileCopyLine}
+                      className={`mt-2 transition-all duration-200 ${copiedLabel === 'Invitation link' ? 'motion-safe:animate-pulse' : ''}`}
                       onClick={() => copyValue(meeting.invitationUrl, 'Invitation link')}
                     >
-                      Copy invitation
+                      {copiedLabel === 'Invitation link' ? 'Copied!' : 'Copy invitation'}
                     </Button>
                   </div>
                 </div>
