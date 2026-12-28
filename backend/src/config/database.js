@@ -4,7 +4,9 @@ const logger = require('../utils/logger')
 
 async function connectDatabase() {
   if (!env.mongoUri) {
-    throw new Error('MONGODB_URI is required. Set it in backend/.env before starting the API.')
+    const error = new Error('MONGODB_URI is required.')
+    error.code = 'MONGODB_URI_MISSING'
+    throw error
   }
   logger.info('Connecting to MongoDB... database ')
 

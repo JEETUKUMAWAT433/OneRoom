@@ -140,6 +140,10 @@ Create a LiveKit Cloud project or deploy a production LiveKit server using the [
 3. Run the production entry point with `npm start` behind a managed HTTPS reverse proxy or platform ingress. Configure the proxy to preserve the original host/protocol so production secure cookies work.
 4. Keep the API private behind HTTPS, enable deployment health checks against `/api/health`, and store logs without authentication cookies, tokens, passwords, or database connection strings.
 
+#### Render
+
+For a Render Web Service in this monorepo, set the root directory to `backend`, the build command to `npm ci`, and the start command to `npm start` (not `npm run dev`, which starts the development watcher). Add `MONGODB_URI`, `JWT_SECRET`, `COOKIE_SECRET`, `CLIENT_URL`, and the three LiveKit variables as Render environment variables; Render supplies `PORT`. In MongoDB Atlas, allow the Render service's outbound IP addresses in the Atlas IP access list and ensure the database user and SRV URI are valid. If startup logs report MongoDB server selection failure, the API cannot reach Atlas and exits before opening its health endpoint; check the URI, credentials, Atlas IP access list, and outbound connectivity. Deploy the frontend separately with root directory `frontend`, build command `npm ci && npm run build`, publish directory `dist`, and `VITE_API_URL` set to the deployed API URL ending in `/api`. Set backend `CLIENT_URL` to the frontend's exact public origin.
+
 ### Frontend
 
 1. Set `VITE_API_URL` to the HTTPS API base URL, for example `https://api.example.com/api`.
