@@ -4,7 +4,8 @@ OneRoom is a MERN-stack foundation for an online video conferencing application.
 
 ## Requirements
 
-- Node.js 20.19+ or 22.12+
+- Backend: Node.js 20.19+ or 22.12+
+- Frontend: Node.js 22.22+ (required by the locked LiveKit dependency tree)
 - npm
 - MongoDB
 
@@ -147,7 +148,7 @@ For a Render Web Service in this monorepo, set the root directory to `backend`, 
 ### Frontend
 
 1. Set `VITE_API_URL` to the HTTPS API base URL, for example `https://api.example.com/api`.
-2. Build with `npm ci` and `npm run build`, then deploy the contents of `frontend/dist` to a static host/CDN.
+2. Use Node.js 22.22 or newer, then build with `npm ci` and `npm run build`; deploy the contents of `frontend/dist` to a static host/CDN.
 3. Configure SPA fallback routing to `index.html`; serve only over HTTPS and use the same origin configured as backend `CLIENT_URL`.
 4. Vite variables are embedded in the public bundle. Only public configuration such as the API URL belongs in `VITE_*`; never put database, JWT, cookie, or LiveKit API secrets there.
 
