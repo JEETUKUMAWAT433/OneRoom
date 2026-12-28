@@ -181,7 +181,7 @@ export default function ParticipantsPanel({
                   <Avatar
                     name={name}
                     src={participant.attributes?.profileUserId
-                      ? `${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/auth/meetings/${encodeURIComponent(meetingId)}/participants/${encodeURIComponent(participant.attributes.profileUserId)}/avatar`
+                      ? `${import.meta.env.VITE_API_URL || 'https://oneroom-3.onrender.com/api'}/auth/meetings/${encodeURIComponent(meetingId)}/participants/${encodeURIComponent(participant.attributes.profileUserId)}/avatar`
                       : undefined}
                     size="sm"
                     status={quality === 'Reconnecting' ? 'away' : 'online'}
