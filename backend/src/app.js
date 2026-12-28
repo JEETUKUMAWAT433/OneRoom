@@ -7,6 +7,7 @@ const corsOptions = require('./config/cors')
 const env = require('./config/env')
 const errorHandler = require('./middleware/errorHandler')
 const notFound = require('./middleware/notFound')
+const originGuard = require('./middleware/originGuard')
 const apiRoutes = require('./routes')
 
 const app = express()
@@ -16,6 +17,7 @@ morgan.token('safe-url', (request) => request.originalUrl.split('?')[0])
 app.disable('x-powered-by')
 app.use(helmet())
 app.use(cors(corsOptions))
+app.use(originGuard)
 app.use(cookieParser(env.cookieSecret || undefined))
 
 if (env.nodeEnv === 'development') {

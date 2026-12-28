@@ -45,12 +45,13 @@ after(async () => {
   }
 })
 
-async function request(pathname, { method = 'GET', body, cookie } = {}) {
+async function request(pathname, { method = 'GET', body, cookie, origin } = {}) {
   return fetch(`${apiUrl}${pathname}`, {
     method,
     headers: {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...(cookie ? { Cookie: cookie } : {}),
+      ...(origin ? { Origin: origin } : {}),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
   })
@@ -73,6 +74,15 @@ function createSignedCookie(token) {
 test('registration, login, session protection, and logout work securely', async () => {
   assert.equal(getSessionCookieOptions('production').secure, true)
   assert.equal(getSessionCookieOptions('production').httpOnly, true)
+  assert.equal(getSessionCookieOptions('production').sameSite, 'none')
+
+  const rejectedOrigin = await request('/login', {
+    method: 'POST',
+    origin: 'https://attacker.example',
+    body: { email: 'alex@example.test', password: 'valid-password' },
+  })
+  assert.equal(rejectedOrigin.status, 403)
+  assert.equal((await rejectedOrigin.json()).error.code, 'ORIGIN_NOT_ALLOWED')
 
   const unauthorized = await request('/me')
   assert.equal(unauthorized.status, 401)
@@ -91,6 +101,7 @@ test('registration, login, session protection, and logout work securely', async 
 
   const registration = await request('/register', {
     method: 'POST',
+    origin: 'http://localhost:5173',
     body: {
       name: 'Alex Morgan',
       email: 'Alex@Example.test',
