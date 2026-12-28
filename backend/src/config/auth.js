@@ -1,7 +1,7 @@
 const env = require('./env')
 
-const COOKIE_NAME = 'meetsphere_session'
-const JWT_ISSUER = 'meetsphere-api'
+const COOKIE_NAME = 'OneRoom_session'
+const JWT_ISSUER = 'OneRoom-api'
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
 const SESSION_COOKIE_MAX_AGE = SESSION_TTL_SECONDS * 1000
 

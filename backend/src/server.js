@@ -27,11 +27,11 @@ async function startServer() {
     })
   })
 
-  logger.info(`MeetSphere API listening on port ${env.port}.`)
+  logger.info(`OneRoom API listening on port ${env.port}.`)
 }
 
 async function shutdown(signal) {
-  logger.info(`Received ${signal}; shutting down MeetSphere API.`)
+  logger.info(`Received ${signal}; shutting down OneRoom API.`)
   await new Promise((resolve) => io.close(resolve))
   await disconnectDatabase()
   process.exitCode = 0
@@ -55,7 +55,7 @@ if (require.main === module) {
       } else if (error.code === 'EADDRINUSE') {
         logger.error(`Port ${env.port} is already in use. Set PORT to an available port or stop the other process.`)
       } else {
-        logger.error(`MeetSphere API startup failed during ${startupStage} (${error.name}${error.code ? `, code ${error.code}` : ''}).`)
+        logger.error(`OneRoom API startup failed during ${startupStage} (${error.name}${error.code ? `, code ${error.code}` : ''}).`)
       }
       process.exitCode = 1
     })

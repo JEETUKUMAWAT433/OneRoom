@@ -9,7 +9,7 @@ function getHealth(_request, response, next) {
 
   return sendSuccess(response, {
     status: 'ok',
-    service: 'MeetSphere API',
+    service: 'OneRoom API',
     database: 'connected',
   })
 }

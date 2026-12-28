@@ -5,7 +5,7 @@ const ThemeContext = createContext(null)
 export function ThemeProvider({ children, defaultTheme = 'light' }) {
   const [theme, setTheme] = useState(() => {
     try {
-      const savedTheme = localStorage.getItem('meetsphere:theme')
+      const savedTheme = localStorage.getItem('OneRoom:theme')
       return savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : defaultTheme
     } catch {
       return defaultTheme
@@ -15,7 +15,7 @@ export function ThemeProvider({ children, defaultTheme = 'light' }) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     try {
-      localStorage.setItem('meetsphere:theme', theme)
+      localStorage.setItem('OneRoom:theme', theme)
     } catch {
       // Theme remains active for this session when browser storage is unavailable.
     }

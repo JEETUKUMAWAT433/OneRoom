@@ -1,11 +1,11 @@
 import api from './api.js'
 
 function accessTokenKey(meetingId) {
-  return `meetsphere:meeting-access:${meetingId}`
+  return `OneRoom:meeting-access:${meetingId}`
 }
 
 function joinPreferencesKey(meetingId) {
-  return `meetsphere:meeting-join:${meetingId}`
+  return `OneRoom:meeting-join:${meetingId}`
 }
 
 function getAccessToken(meetingId) {

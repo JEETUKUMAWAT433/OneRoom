@@ -26,7 +26,7 @@ function getConstraints(kind, deviceId) {
 
 function getSavedDevicePreferences() {
   try {
-    return JSON.parse(localStorage.getItem('meetsphere:device-preferences') || '{}')
+    return JSON.parse(localStorage.getItem('OneRoom:device-preferences') || '{}')
   } catch {
     return {}
   }

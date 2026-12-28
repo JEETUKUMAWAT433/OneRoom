@@ -67,7 +67,7 @@ function createSignedCookie(token) {
     .update(token)
     .digest('base64')
     .replace(/=+$/, '')
-  return `${'meetsphere_session'}=${encodeURIComponent(`s:${token}.${signature}`)}`
+  return `${'OneRoom_session'}=${encodeURIComponent(`s:${token}.${signature}`)}`
 }
 
 test('registration, login, session protection, and logout work securely', async () => {
@@ -150,7 +150,7 @@ test('registration, login, session protection, and logout work securely', async 
     process.env.JWT_SECRET,
     {
       subject: registrationBody.data.user.id,
-      issuer: 'meetsphere-api',
+      issuer: 'OneRoom-api',
       expiresIn: -1,
     },
   )

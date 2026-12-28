@@ -10,7 +10,7 @@ const AuthContext = createContext(null)
 function syncDevicePreferences(user) {
   try {
     localStorage.setItem(
-      'meetsphere:device-preferences',
+      'OneRoom:device-preferences',
       JSON.stringify(user.preferences?.devices || {}),
     )
   } catch {
