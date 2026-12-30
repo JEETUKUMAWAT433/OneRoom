@@ -11,6 +11,7 @@ const originGuard = require('./middleware/originGuard')
 const apiRoutes = require('./routes')
 
 const app = express()
+app.set('trust proxy', 1)
 
 morgan.token('safe-url', (request) => request.originalUrl.split('?')[0])
 
