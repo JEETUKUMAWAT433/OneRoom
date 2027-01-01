@@ -22,7 +22,7 @@ function getSessionCookieOptions(nodeEnv = env.nodeEnv) {
   return {
     httpOnly: true,
     secure: nodeEnv === 'production',
-    sameSite:'lax',
+    sameSite: nodeEnv === 'production' ? 'none' : 'lax',
     path: '/',
     signed: true,
     maxAge: SESSION_COOKIE_MAX_AGE,
